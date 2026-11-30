@@ -1,0 +1,8 @@
+target/
+dependency-reduced-pom.xml
+.serverless/
+.idea/
+*.iml
+.vscode/
+.env
+node_modules/

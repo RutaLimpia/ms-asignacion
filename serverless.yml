@@ -1,0 +1,29 @@
+service: ms-asignacion
+
+provider:
+  name: aws
+  runtime: java21
+  region: us-east-1
+  memorySize: 1024
+  timeout: 29
+  iam:
+    role: arn:aws:iam::911545955675:role/LabRole
+  environment:
+    # URLs internas (ALB privado o Cloud Map). Se toman del entorno de deploy.
+    FLOTA_URL: ${env:FLOTA_URL}
+    RUTAS_URL: ${env:RUTAS_URL}
+    SOLICITUDES_URL: ${env:SOLICITUDES_URL}
+
+package:
+  artifact: target/asignacion-0.0.1-SNAPSHOT.jar
+
+functions:
+  asignar:
+    handler: com.rutalimpia.asignacion.AsignacionHandler::handleRequest
+    events:
+      - sqs:
+          arn: ${env:SQS_ARN}
+          batchSize: 1
+
+# DLQ: configurar en la cola SQS una redrive policy (maxReceiveCount, p. ej. 5) apuntando a una cola DLQ.
+# Visibility timeout de la cola: mayor que el timeout de la Lambda.
