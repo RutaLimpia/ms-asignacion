@@ -1,6 +1,7 @@
 package com.rutalimpia.asignacion;
 
 import com.amazonaws.services.lambda.runtime.Context;
+import com.amazonaws.services.lambda.runtime.LambdaLogger;
 import com.amazonaws.services.lambda.runtime.RequestHandler;
 import com.amazonaws.services.lambda.runtime.events.SQSEvent;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -22,19 +23,31 @@ public class AsignacionHandler implements RequestHandler<SQSEvent, Void> {
         this.service = service;
     }
 
+    // Los logs no incluyen el cuerpo del mensaje: lleva la dirección del vecino (dato personal).
     @Override
     public Void handleRequest(SQSEvent event, Context context) {
+        LambdaLogger logger = context.getLogger();
         for (SQSEvent.SQSMessage m : event.getRecords()) {
-            service.procesar(parsear(m.getBody()));
+            String intento = m.getAttributes() == null ? null : m.getAttributes().get("ApproximateReceiveCount");
+            SolicitudMensaje mensaje;
+            try {
+                mensaje = parsear(m);
+            } catch (IllegalArgumentException e) {
+                logger.log("mensaje inválido: messageId=" + m.getMessageId() + ", ApproximateReceiveCount=" + intento);
+                throw e;
+            }
+            logger.log("recibida: solicitudId=" + mensaje.solicitudId() + ", folio=" + mensaje.folio()
+                    + ", ApproximateReceiveCount=" + intento);
+            service.procesar(mensaje, logger::log);
         }
         return null;
     }
 
-    private SolicitudMensaje parsear(String body) {
+    private SolicitudMensaje parsear(SQSEvent.SQSMessage m) {
         try {
-            return json.readValue(body, SolicitudMensaje.class);
+            return json.readValue(m.getBody(), SolicitudMensaje.class);
         } catch (Exception e) {
-            throw new IllegalArgumentException("Mensaje SQS inválido: " + body, e);
+            throw new IllegalArgumentException("Mensaje SQS inválido (messageId " + m.getMessageId() + ")", e);
         }
     }
 }

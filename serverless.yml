@@ -1,18 +1,20 @@
 service: ms-asignacion
 
+# Requiere el stack rutalimpia-infra (repositorio infraestructura): la red, el ALB y la cola
+# se leen de sus outputs.
+frameworkVersion: '3'
+
 provider:
   name: aws
   runtime: java21
   region: us-east-1
-  memorySize: 1024
+  memorySize: 512
+  # Menor que el visibility timeout de la cola (60 s): un mensaje no se entrega de nuevo
+  # mientras todavía se está procesando
   timeout: 29
   iam:
-    role: arn:aws:iam::911545955675:role/LabRole
-  environment:
-    # URLs internas (ALB privado o Cloud Map). Se toman del entorno de deploy.
-    FLOTA_URL: ${env:FLOTA_URL}
-    RUTAS_URL: ${env:RUTAS_URL}
-    SOLICITUDES_URL: ${env:SOLICITUDES_URL}
+    # AWS Academy no permite crear roles: se usa LabRole de la cuenta que despliega
+    role: arn:aws:iam::${aws:accountId}:role/LabRole
 
 package:
   artifact: target/asignacion-0.0.1-SNAPSHOT.jar
@@ -20,10 +22,30 @@ package:
 functions:
   asignar:
     handler: com.rutalimpia.asignacion.AsignacionHandler::handleRequest
+    # Dentro de la VPC para llegar al ALB interno. No necesita salida a internet: la lectura
+    # de la cola la hace el servicio Lambda, fuera de la VPC
+    vpc:
+      securityGroupIds:
+        - ${cf:rutalimpia-infra.SgLambdaId}
+      subnetIds:
+        - ${cf:rutalimpia-infra.SubnetAId}
+        - ${cf:rutalimpia-infra.SubnetBId}
+    environment:
+      # Base del ALB interno, sin ruta: el código agrega /v1/...
+      FLOTA_URL: http://${cf:rutalimpia-infra.AlbDnsName}
+      RUTAS_URL: http://${cf:rutalimpia-infra.AlbDnsName}
+      SOLICITUDES_URL: http://${cf:rutalimpia-infra.AlbDnsName}
     events:
       - sqs:
-          arn: ${env:SQS_ARN}
+          arn: ${cf:rutalimpia-infra.SqsQueueArn}
           batchSize: 1
+          # Máximo de ejecuciones simultáneas desde la cola (el mínimo que admite AWS es 2)
+          maximumConcurrency: 2
 
-# DLQ: configurar en la cola SQS una redrive policy (maxReceiveCount, p. ej. 5) apuntando a una cola DLQ.
-# Visibility timeout de la cola: mayor que el timeout de la Lambda.
+# La DLQ y el redrive policy (maxReceiveCount 5) se crean en rutalimpia-infra.
+resources:
+  Outputs:
+    AsignarFunctionArn:
+      Description: ARN de la Lambda de asignacion
+      Value:
+        Fn::GetAtt: [AsignarLambdaFunction, Arn]

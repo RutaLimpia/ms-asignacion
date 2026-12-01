@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -26,6 +27,7 @@ class AsignacionServiceTest {
     private final Servicios servicios = mock(Servicios.class);
     private final AsignacionService service = new AsignacionService(servicios);
     private final SolicitudMensaje msg = new SolicitudMensaje(7L, "RL-ABC", "Calle 1", "VIDRIO");
+    private final List<String> log = new ArrayList<>();
 
     @BeforeEach
     void solicitudPendientePorDefecto() {
@@ -40,12 +42,13 @@ class AsignacionServiceTest {
         when(servicios.reservar(1L)).thenReturn(true);
         when(servicios.crearHoja(eq(3L), eq(1L), anyString())).thenReturn(10L);
 
-        service.procesar(msg);
+        service.procesar(msg, log::add);
 
         verify(servicios).crearParada(10L, 7L, "Calle 1", "VIDRIO");
         verify(servicios).marcarAsignada(7L);
         verify(servicios, never()).reservar(2L);
         verify(servicios, never()).liberar(any());
+        assertThat(log).containsExactly("solicitud 7: asignada: camión 1, conductor 3, hoja 10");
     }
 
     @Test
@@ -57,7 +60,7 @@ class AsignacionServiceTest {
         when(servicios.reservar(2L)).thenReturn(true);
         when(servicios.crearHoja(eq(4L), eq(2L), anyString())).thenReturn(11L);
 
-        service.procesar(msg);
+        service.procesar(msg, log::add);
 
         verify(servicios).crearParada(11L, 7L, "Calle 1", "VIDRIO");
     }
@@ -66,7 +69,7 @@ class AsignacionServiceTest {
     void saltaCamionSinConductor() {
         when(servicios.disponibles()).thenReturn(List.of(new Servicios.CamionDisponible(1L, null)));
 
-        assertThatThrownBy(() -> service.procesar(msg)).isInstanceOf(SinCamionDisponibleException.class);
+        assertThatThrownBy(() -> service.procesar(msg, log::add)).isInstanceOf(SinCamionDisponibleException.class);
         verify(servicios, never()).reservar(any());
     }
 
@@ -74,17 +77,18 @@ class AsignacionServiceTest {
     void solicitudYaAsignadaNoHaceNada() {
         when(servicios.estadoSolicitud(7L)).thenReturn("ASIGNADA");
 
-        service.procesar(msg);
+        service.procesar(msg, log::add);
 
         verify(servicios, never()).reservar(any());
         verify(servicios, never()).crearHoja(any(), any(), any());
+        assertThat(log).containsExactly("solicitud 7: omitida: ya no está PENDIENTE (estado ASIGNADA)");
     }
 
     @Test
     void reentregaDeSolicitudYaCerradaNoHaceNada() {
         when(servicios.estadoSolicitud(7L)).thenReturn("REALIZADA");
 
-        service.procesar(msg);
+        service.procesar(msg, log::add);
 
         verify(servicios, never()).reservar(any());
         verify(servicios, never()).crearHoja(any(), any(), any());
@@ -99,7 +103,7 @@ class AsignacionServiceTest {
         when(servicios.reservar(1L)).thenReturn(true);
         when(servicios.crearHoja(eq(3L), eq(1L), anyString())).thenReturn(10L);
 
-        conReloj.procesar(msg);
+        conReloj.procesar(msg, log::add);
 
         verify(servicios).crearHoja(3L, 1L, "2026-01-01");
     }
@@ -111,18 +115,22 @@ class AsignacionServiceTest {
         when(servicios.crearHoja(eq(3L), eq(1L), anyString())).thenThrow(new IllegalStateException("rutas"));
         doThrow(new RuntimeException("flota")).when(servicios).liberar(1L);
 
-        Throwable t = catchThrowable(() -> service.procesar(msg));
+        Throwable t = catchThrowable(() -> service.procesar(msg, log::add));
 
         assertThat(t).isInstanceOf(IllegalStateException.class).hasMessage("rutas");
         assertThat(t.getSuppressed()).hasSize(1);
+        assertThat(log).containsExactly(
+                "solicitud 7: error tras reservar el camión 1, se libera: rutas",
+                "solicitud 7: no se pudo liberar el camión 1: flota");
     }
 
     @Test
     void sinCamionLanzaParaQueSqsReintente() {
         when(servicios.disponibles()).thenReturn(List.of());
 
-        assertThatThrownBy(() -> service.procesar(msg)).isInstanceOf(SinCamionDisponibleException.class);
+        assertThatThrownBy(() -> service.procesar(msg, log::add)).isInstanceOf(SinCamionDisponibleException.class);
         verify(servicios, never()).crearHoja(any(), any(), any());
+        assertThat(log).containsExactly("solicitud 7: sin camión disponible, se reintentará");
     }
 
     @Test
@@ -131,8 +139,9 @@ class AsignacionServiceTest {
         when(servicios.reservar(1L)).thenReturn(true);
         when(servicios.crearHoja(eq(3L), eq(1L), anyString())).thenThrow(new IllegalStateException("rutas caído"));
 
-        assertThatThrownBy(() -> service.procesar(msg)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> service.procesar(msg, log::add)).isInstanceOf(IllegalStateException.class);
         verify(servicios).liberar(1L);
         verify(servicios, never()).marcarAsignada(any());
+        assertThat(log).containsExactly("solicitud 7: error tras reservar el camión 1, se libera: rutas caído");
     }
 }
