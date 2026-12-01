@@ -42,7 +42,7 @@ functions:
           # Máximo de ejecuciones simultáneas desde la cola (el mínimo que admite AWS es 2)
           maximumConcurrency: 2
 
-# La DLQ y el redrive policy (maxReceiveCount 5) se crean en rutalimpia-infra.
+# La DLQ y el redrive policy (parametro MaxReceiveCount) se crean en rutalimpia-infra.
 resources:
   Outputs:
     AsignarFunctionArn:

@@ -46,7 +46,8 @@ public class HttpServicios implements Servicios {
 
     @Override
     public void liberar(Long camionId) {
-        enviar("PUT", flotaUrl + "/v1/flota/camiones/" + camionId + "/disponibilidad", Map.of("disponible", true));
+        // 200: capacidad devuelta. 409: no había nada que liberar.
+        enviar("POST", flotaUrl + "/v1/flota/camiones/" + camionId + "/liberar", null);
     }
 
     @Override
