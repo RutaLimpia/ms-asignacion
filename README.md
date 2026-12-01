@@ -1,5 +1,7 @@
 # RutaLimpia - Lambda de Asignación
 
+[![CI/CD](https://github.com/RutaLimpia/ms-asignacion/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/RutaLimpia/ms-asignacion/actions/workflows/ci-cd.yml)
+
 Función AWS Lambda que consume la cola SQS de asignación. Por cada solicitud nueva reserva un camión libre, crea la parada en la hoja de ruta del conductor y marca la solicitud como `ASIGNADA`. No es una aplicación Spring: es Java 21 puro con el runtime de Lambda.
 
 ## Flujo
@@ -72,3 +74,28 @@ npx serverless@3.38.0 deploy --stage dev
 ```
 
 La salida `AsignarFunctionArn` del stack `ms-asignacion-dev` tiene el ARN de la función.
+
+## CI/CD
+
+Pipeline: [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml). Se ejecuta con cada push a `main` (salvo que solo cambien archivos `.md`) o a mano desde la pestaña Actions.
+
+```
+ push a main
+     │
+     ▼
+ ┌────────────┐    ┌───────────────┐    ┌────────────────────┐    ┌────────────────────────┐
+ │ test       │───►│ package       │───►│ deploy             │───►│ smoke                  │
+ │ mvn verify │    │ mvn package   │    │ serverless deploy  │    │ función Active         │
+ │            │    │ jar con shade │    │ --stage dev        │    │ SQS Enabled, batch 1   │
+ └────────────┘    └───────────────┘    └────────────────────┘    └────────────────────────┘
+```
+
+| Etapa | Qué hace |
+|---|---|
+| `test` | `mvn -B verify` con Java 21. Publica los reportes de surefire y un resumen de pruebas (ejecutadas, fallidas y omitidas). |
+| `package` | `mvn package`: jar con dependencias (shade), guardado como artefacto. |
+| `deploy` | `npx serverless@3.38.0 deploy --stage dev` con ese jar. La red, el ALB y la cola salen de los outputs del stack `rutalimpia-infra`; al pipeline solo le hacen falta las credenciales de AWS. La carpeta `.serverless/` nunca se sube como artefacto. |
+| `smoke` | Comprueba que `ms-asignacion-dev-asignar` esté `Active` y que su event source mapping con SQS esté `Enabled` con `batchSize` 1. |
+
+- **Credenciales de AWS:** los secrets `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` y `AWS_SESSION_TOKEN` son de la organización y **cambian en cada sesión del Learner Lab**. Al iniciar el lab, desde `infraestructura`: `bash aws/actualizar-credenciales-github.sh`. Sin el lab encendido y los secrets al día, el pipeline falla.
+- **Trazabilidad:** cada ejecución deja un resumen con el estado de la función, el mapeo de SQS, la última modificación y el commit.

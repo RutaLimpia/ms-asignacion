@@ -1,0 +1,186 @@
+name: CI/CD
+
+# Pipeline de ms-asignacion (Lambda que consume la cola SQS de asignación).
+#
+#   test --> package --> deploy --> smoke
+#
+#   test     mvn verify.
+#   package  mvn package: jar con dependencias (shade). Se guarda como artefacto.
+#   deploy   npx serverless@3.38.0 deploy --stage dev. La red, el ALB y la cola salen de los outputs
+#            del stack rutalimpia-infra (repositorio infraestructura): al pipeline solo le hacen
+#            falta las credenciales de AWS. La carpeta .serverless nunca se sube como artefacto.
+#   smoke    la función está Active y su event source mapping con SQS está Enabled, con batchSize 1.
+#
+# Las credenciales de AWS Learner Lab cambian en cada sesión del lab: se actualizan con
+# infraestructura/aws/actualizar-credenciales-github.sh. Sin el lab encendido, el pipeline falla.
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+  workflow_dispatch:
+
+# Un despliegue a la vez por repositorio, sin cancelar el que está en curso
+concurrency:
+  group: ci-cd-${{ github.repository }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  FUNCION: ms-asignacion-dev-asignar
+  AWS_REGION: us-east-1
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: mvn verify
+        run: mvn -B verify
+
+      - name: Reportes de surefire
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-reports
+          path: target/surefire-reports
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Resumen de pruebas
+        if: always()
+        run: |
+          tests=0; fallidos=0; omitidos=0
+          shopt -s nullglob
+          for f in target/surefire-reports/TEST-*.xml; do
+            t=$(grep -m1 -o ' tests="[0-9]*"' "$f" | tr -dc '0-9' || true)
+            e=$(grep -m1 -o ' errors="[0-9]*"' "$f" | tr -dc '0-9' || true)
+            fa=$(grep -m1 -o ' failures="[0-9]*"' "$f" | tr -dc '0-9' || true)
+            s=$(grep -m1 -o ' skipped="[0-9]*"' "$f" | tr -dc '0-9' || true)
+            tests=$((tests + ${t:-0}))
+            fallidos=$((fallidos + ${e:-0} + ${fa:-0}))
+            omitidos=$((omitidos + ${s:-0}))
+          done
+          {
+            echo "### Pruebas de ms-asignacion"
+            echo
+            echo "| Ejecutadas | Fallidas | Omitidas |"
+            echo "|---|---|---|"
+            echo "| $tests | $fallidos | $omitidos |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  package:
+    name: Empaquetar (jar)
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      # Las pruebas ya corrieron en el job test
+      - name: mvn package
+        run: mvn -B package -DskipTests
+
+      - name: Guardar el jar de la Lambda
+        uses: actions/upload-artifact@v4
+        with:
+          name: jar
+          path: target/asignacion-0.0.1-SNAPSHOT.jar
+          if-no-files-found: error
+          retention-days: 14
+
+  deploy:
+    name: Deploy de la Lambda
+    needs: package
+    runs-on: ubuntu-latest
+    environment:
+      name: dev
+      url: ${{ steps.api.outputs.url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # serverless.yml espera el jar en target/
+      - uses: actions/download-artifact@v4
+        with:
+          name: jar
+          path: target
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: serverless deploy
+        env:
+          SLS_TELEMETRY_DISABLED: '1'
+          SLS_NOTIFICATIONS_MODE: 'off'
+        run: npx --yes serverless@3.38.0 deploy --stage dev
+
+      - name: URL pública del API
+        id: api
+        run: |
+          url="$(aws cloudformation describe-stacks --stack-name rutalimpia-api \
+            --query "Stacks[0].Outputs[?OutputKey=='ApiUrl'].OutputValue | [0]" --output text)"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+  smoke:
+    name: Smoke test de la Lambda
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: La función está Active y SQS la dispara (Enabled, batchSize 1)
+        run: |
+          estado=""; mapeo=""; lote=""; modificada=""
+          # Justo después del deploy el mapeo puede estar en Enabling o Updating: se espera un poco
+          for _ in $(seq 1 12); do
+            read -r estado modificada <<<"$(aws lambda get-function --function-name "$FUNCION" \
+              --query '[Configuration.State,Configuration.LastModified]' --output text)"
+            read -r mapeo lote <<<"$(aws lambda list-event-source-mappings --function-name "$FUNCION" \
+              --query 'EventSourceMappings[0].[State,BatchSize]' --output text)"
+            [ "$estado" = "Active" ] && [ "$mapeo" = "Enabled" ] && break
+            sleep 5
+          done
+          {
+            echo "### Smoke test de $FUNCION"
+            echo
+            echo "| Comprobación | Valor | Esperado |"
+            echo "|---|---|---|"
+            echo "| Estado de la función | $estado | Active |"
+            echo "| Event source mapping (SQS) | $mapeo | Enabled |"
+            echo "| batchSize | $lote | 1 |"
+            echo "| Última modificación | $modificada | |"
+            echo
+            echo "Commit: [\`${GITHUB_SHA::7}\`]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA)"
+          } >> "$GITHUB_STEP_SUMMARY"
+          [ "$estado" = "Active" ] || { echo "::error::La función está en '$estado' y debe estar Active."; exit 1; }
+          [ "$mapeo" = "Enabled" ] || { echo "::error::El event source mapping está en '$mapeo' y debe estar Enabled."; exit 1; }
+          [ "$lote" = "1" ] || { echo "::error::batchSize es '$lote' y debe ser 1."; exit 1; }
