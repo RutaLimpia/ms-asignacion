@@ -1,4 +1,4 @@
-package com.rutalimpia.asignacion;
+package com.rutalimpia.asignacion.dto;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 

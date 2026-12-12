@@ -1,10 +1,13 @@
-package com.rutalimpia.asignacion;
+package com.rutalimpia.asignacion.handler;
 
 import com.amazonaws.services.lambda.runtime.Context;
 import com.amazonaws.services.lambda.runtime.LambdaLogger;
 import com.amazonaws.services.lambda.runtime.RequestHandler;
 import com.amazonaws.services.lambda.runtime.events.SQSEvent;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.rutalimpia.asignacion.client.HttpServicios;
+import com.rutalimpia.asignacion.dto.SolicitudMensaje;
+import com.rutalimpia.asignacion.service.AsignacionService;
 
 // Lambda disparada por SQS (batchSize 1). Un mensaje fallido se reintenta; tras N intentos va a la DLQ.
 public class AsignacionHandler implements RequestHandler<SQSEvent, Void> {

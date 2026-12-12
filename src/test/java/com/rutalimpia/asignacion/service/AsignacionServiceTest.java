@@ -1,4 +1,8 @@
-package com.rutalimpia.asignacion;
+package com.rutalimpia.asignacion.service;
+
+import com.rutalimpia.asignacion.client.Servicios;
+import com.rutalimpia.asignacion.dto.SolicitudMensaje;
+import com.rutalimpia.asignacion.exception.SinCamionDisponibleException;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;

@@ -1,8 +1,10 @@
-package com.rutalimpia.asignacion;
+package com.rutalimpia.asignacion.handler;
 
 import com.amazonaws.services.lambda.runtime.Context;
 import com.amazonaws.services.lambda.runtime.LambdaLogger;
 import com.amazonaws.services.lambda.runtime.events.SQSEvent;
+import com.rutalimpia.asignacion.client.Servicios;
+import com.rutalimpia.asignacion.service.AsignacionService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
