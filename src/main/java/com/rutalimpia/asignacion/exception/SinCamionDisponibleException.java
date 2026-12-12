@@ -1,4 +1,4 @@
-package com.rutalimpia.asignacion;
+package com.rutalimpia.asignacion.exception;
 
 // Al lanzarla, SQS reintenta el mensaje. Tras maxReceiveCount pasa a la DLQ.
 public class SinCamionDisponibleException extends RuntimeException {

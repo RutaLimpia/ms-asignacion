@@ -21,7 +21,7 @@ package:
 
 functions:
   asignar:
-    handler: com.rutalimpia.asignacion.AsignacionHandler::handleRequest
+    handler: com.rutalimpia.asignacion.handler.AsignacionHandler::handleRequest
     # Dentro de la VPC para llegar al ALB interno. No necesita salida a internet: la lectura
     # de la cola la hace el servicio Lambda, fuera de la VPC
     vpc:
